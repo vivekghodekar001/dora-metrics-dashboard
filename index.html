@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DORA Lens — DORA metrics for any public GitHub repo</title>
+<meta name="description" content="Paste a public GitHub repo and get deployment frequency, lead time, change failure rate and recovery time from real GitHub API data — with confidence scores and show-your-work evidence.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="src/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="10" fill="#0e7490"/><path d="M7 24h6l3-9 5 14 3-5h9" fill="none" stroke="#ecfeff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div>
+      <h1>DORA Lens</h1>
+      <p>Delivery metrics for any public GitHub repo — with the receipts.</p>
+    </div>
+  </div>
+  <a class="gh-link" href="https://github.com/vivekghodekar001/dora-metrics-dashboard" target="_blank" rel="noopener">GitHub ↗</a>
+</header>
+
+<main>
+  <section class="controls card">
+    <form id="analyse-form">
+      <label class="field grow">
+        <span>Repository</span>
+        <input id="repo-input" type="text" placeholder="owner/repo or https://github.com/owner/repo" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>Window</span>
+        <select id="window-select">
+          <option value="30">30 days</option>
+          <option value="90" selected>90 days</option>
+          <option value="180">180 days</option>
+        </select>
+      </label>
+      <button id="analyse-btn" type="submit">Analyse</button>
+    </form>
+    <div class="examples">
+      Try:
+      <button type="button" class="chip" data-repo="cli/cli">cli/cli</button>
+      <button type="button" class="chip" data-repo="facebook/react">facebook/react</button>
+      <button type="button" class="chip" data-repo="shadcn-ui/ui">shadcn-ui/ui</button>
+      <button type="button" class="chip" data-repo="vivekghodekar001/dora-metrics-dashboard">this repo (self-measured)</button>
+    </div>
+    <details class="token-box">
+      <summary>GitHub token (optional — raises rate limit 60 → 5,000/hr)</summary>
+      <div class="token-row">
+        <input id="token-input" type="password" placeholder="ghp_… (stored only in your browser's localStorage, sent only to api.github.com)" autocomplete="off">
+        <button type="button" id="token-save">Save</button>
+        <button type="button" id="token-clear">Clear</button>
+      </div>
+      <p class="muted small">No token is needed for most repos. A token with no scopes is enough for public data.</p>
+    </details>
+    <div class="toggles">
+      <label><input type="checkbox" id="bots-toggle" checked> Exclude bot commits</label>
+      <label><input type="checkbox" id="definite-toggle"> Definite failures only</label>
+      <label><input type="checkbox" id="compare-toggle"> Compare with a second repo</label>
+    </div>
+    <form id="compare-form" class="hidden">
+      <label class="field grow">
+        <span>Second repository</span>
+        <input id="compare-input" type="text" placeholder="owner/repo" autocomplete="off" spellcheck="false">
+      </label>
+      <button type="submit">Compare</button>
+    </form>
+  </section>
+
+  <div id="status" class="status hidden" role="status"></div>
+  <div id="error" class="error card hidden" role="alert"></div>
+
+  <section id="results" class="hidden">
+    <div class="repo-head card">
+      <div>
+        <h2 id="repo-title"></h2>
+        <p id="repo-meta" class="muted"></p>
+      </div>
+      <div class="source-box">
+        <label for="source-select">Deployments detected from</label>
+        <select id="source-select"></select>
+        <p id="source-note" class="muted small"></p>
+      </div>
+    </div>
+
+    <div id="kpis" class="kpi-grid"></div>
+
+    <div id="drilldown" class="card hidden"></div>
+
+    <div class="grid-3">
+      <div class="card chart-card"><h3>Weekly deployments</h3><div id="chart-freq"></div></div>
+      <div class="card chart-card"><h3>Weekly lead time P50</h3><div id="chart-lead"></div></div>
+      <div class="card chart-card"><h3>Weekly change failure rate</h3><div id="chart-cfr"></div></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Lead-time stage breakdown</h3>
+        <div id="stages"></div>
+      </div>
+      <div class="card">
+        <h3>Insights</h3>
+        <ul id="insights" class="insights"></ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Deployment timeline <span class="muted small">(click a dot for evidence)</span></h3>
+      <div id="timeline"></div>
+      <div id="timeline-detail"></div>
+    </div>
+
+    <div id="compare-results" class="card hidden"></div>
+
+    <div class="card methodology">
+      <h3>Methodology — how every number was calculated</h3>
+      <div id="methodology-body"></div>
+    </div>
+  </section>
+
+  <section id="empty-state" class="card empty">
+    <h2>How it works</h2>
+    <ol>
+      <li><strong>Detect</strong> how the repo deploys — Deployments API, workflow runs, releases, tags, or merges as a labelled proxy — ranked by confidence.</li>
+      <li><strong>Map</strong> every commit to the first deployment that shipped it, using the compare API between consecutive deployment SHAs.</li>
+      <li><strong>Flag failures</strong> from five signals: failed statuses, reverts, rollbacks, hotfix releases, incident issues — split into definite vs likely.</li>
+      <li><strong>Show the work</strong>: every metric carries its sample size, a confidence badge, and the exact events behind it.</li>
+    </ol>
+    <p class="muted">Medians and percentiles only, never means. Fewer than 5 samples is reported as “insufficient data”, not dressed up as a precise number.</p>
+  </section>
+</main>
+
+<footer>
+  <p>DORA Lens · Reference bands from DORA research · Data: GitHub REST API, computed live in your browser · <a href="https://github.com/vivekghodekar001/dora-metrics-dashboard/blob/main/docs/INTERVIEW_GUIDE.md" target="_blank" rel="noopener">Methodology &amp; interview guide</a></p>
+</footer>
+
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
