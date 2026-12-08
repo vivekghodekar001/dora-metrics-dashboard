@@ -3,25 +3,48 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DORA Lens — DORA metrics for any public GitHub repo</title>
+<title>DORA Lens — Delivery Flight Deck · DORA metrics for any public GitHub repo</title>
 <meta name="description" content="Paste a public GitHub repo and get deployment frequency, lead time, change failure rate and recovery time from real GitHub API data — with confidence scores and show-your-work evidence.">
+<meta name="theme-color" content="#050914">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="src/styles.css">
 </head>
 <body>
+<div class="sky" aria-hidden="true">
+  <div class="orb orb-a"></div>
+  <div class="orb orb-b"></div>
+  <div class="orb orb-c"></div>
+</div>
+
 <header class="topbar">
   <div class="brand">
-    <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="10" fill="#0e7490"/><path d="M7 24h6l3-9 5 14 3-5h9" fill="none" stroke="#ecfeff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#22d3ee"/><stop offset=".55" stop-color="#818cf8"/><stop offset="1" stop-color="#e879f9"/>
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="44" height="44" rx="13" fill="#0a1128" stroke="url(#lg)" stroke-width="1.6"/>
+      <circle cx="24" cy="24" r="4.2" fill="url(#lg)"/>
+      <ellipse cx="24" cy="24" rx="16" ry="7.5" fill="none" stroke="#22d3ee" stroke-width="1.5" opacity=".75" transform="rotate(-24 24 24)"/>
+      <ellipse cx="24" cy="24" rx="16" ry="7.5" fill="none" stroke="#e879f9" stroke-width="1.2" opacity=".45" transform="rotate(38 24 24)"/>
+      <circle cx="37.5" cy="16.5" r="2.6" fill="#34d399"/>
+      <circle cx="12" cy="33" r="1.8" fill="#fbbf24"/>
+    </svg>
     <div>
-      <h1>DORA Lens</h1>
+      <h1>DORA <span class="grad">Lens</span></h1>
       <p>Delivery metrics for any public GitHub repo — with the receipts.</p>
     </div>
   </div>
-  <a class="gh-link" href="https://github.com/vivekghodekar001/dora-metrics-dashboard" target="_blank" rel="noopener">GitHub ↗</a>
+  <div class="topbar-side">
+    <span class="mission-pill"><span class="pulse-dot" aria-hidden="true"></span>Mission control · live telemetry</span>
+    <a class="gh-link" href="https://github.com/vivekghodekar001/dora-metrics-dashboard" target="_blank" rel="noopener">GitHub ↗</a>
+  </div>
 </header>
 
 <main>
-  <section class="controls card">
+  <section class="controls card glass">
+    <p class="eyebrow">▸ Flight plan — target repository</p>
     <form id="analyse-form">
       <label class="field grow">
         <span>Repository</span>
@@ -35,15 +58,25 @@
           <option value="180">180 days</option>
         </select>
       </label>
-      <button id="analyse-btn" type="submit">Analyse</button>
+      <button id="analyse-btn" type="submit">Analyse&nbsp;▸</button>
     </form>
     <div class="examples">
-      Try:
+      <span class="examples-label">Try a flight:</span>
       <button type="button" class="chip" data-repo="cli/cli">cli/cli</button>
       <button type="button" class="chip" data-repo="facebook/react">facebook/react</button>
       <button type="button" class="chip" data-repo="shadcn-ui/ui">shadcn-ui/ui</button>
       <button type="button" class="chip" data-repo="vivekghodekar001/dora-metrics-dashboard">this repo (self-measured)</button>
     </div>
+
+    <div class="pipeline" aria-hidden="true">
+      <div class="pipe-track"><span class="pipe-flow"></span></div>
+      <div class="pipe-node"><i></i><span>Commit</span></div>
+      <div class="pipe-node"><i></i><span>Build</span></div>
+      <div class="pipe-node"><i></i><span>Review</span></div>
+      <div class="pipe-node"><i></i><span>Deploy</span></div>
+      <div class="pipe-node prod"><i></i><span>Production</span></div>
+    </div>
+
     <details class="token-box">
       <summary>GitHub token (optional — raises rate limit 60 → 5,000/hr)</summary>
       <div class="token-row">
@@ -71,8 +104,9 @@
   <div id="error" class="error card hidden" role="alert"></div>
 
   <section id="results" class="hidden">
-    <div class="repo-head card">
+    <div class="repo-head card glass">
       <div>
+        <p class="eyebrow">▸ Telemetry locked on</p>
         <h2 id="repo-title"></h2>
         <p id="repo-meta" class="muted"></p>
       </div>
@@ -85,46 +119,54 @@
 
     <div id="kpis" class="kpi-grid"></div>
 
-    <div id="drilldown" class="card hidden"></div>
+    <div id="drilldown" class="card glass hidden"></div>
 
     <div class="grid-3">
-      <div class="card chart-card"><h3>Weekly deployments</h3><div id="chart-freq"></div></div>
-      <div class="card chart-card"><h3>Weekly lead time P50</h3><div id="chart-lead"></div></div>
-      <div class="card chart-card"><h3>Weekly change failure rate</h3><div id="chart-cfr"></div></div>
+      <div class="card glass chart-card"><p class="eyebrow">Cadence</p><h3>Weekly deployments</h3><div id="chart-freq"></div></div>
+      <div class="card glass chart-card"><p class="eyebrow">Velocity</p><h3>Weekly lead time P50</h3><div id="chart-lead"></div></div>
+      <div class="card glass chart-card"><p class="eyebrow">Stability</p><h3>Weekly change failure rate</h3><div id="chart-cfr"></div></div>
     </div>
 
     <div class="grid-2">
-      <div class="card">
+      <div class="card glass">
+        <p class="eyebrow">Flight path</p>
         <h3>Lead-time stage breakdown</h3>
         <div id="stages"></div>
       </div>
-      <div class="card">
+      <div class="card glass">
+        <p class="eyebrow">Tower notes</p>
         <h3>Insights</h3>
         <ul id="insights" class="insights"></ul>
       </div>
     </div>
 
-    <div class="card">
-      <h3>Deployment timeline <span class="muted small">(click a dot for evidence)</span></h3>
+    <div class="card glass">
+      <p class="eyebrow">Launch log</p>
+      <h3>Deployment timeline <span class="muted small">(click a beacon for evidence)</span></h3>
       <div id="timeline"></div>
       <div id="timeline-detail"></div>
     </div>
 
-    <div id="compare-results" class="card hidden"></div>
+    <div id="compare-results" class="card glass hidden"></div>
 
-    <div class="card methodology">
+    <div class="card glass methodology">
+      <p class="eyebrow">Flight recorder</p>
       <h3>Methodology — how every number was calculated</h3>
       <div id="methodology-body"></div>
     </div>
   </section>
 
-  <section id="empty-state" class="card empty">
-    <h2>How it works</h2>
-    <ol>
-      <li><strong>Detect</strong> how the repo deploys — Deployments API, workflow runs, releases, tags, or merges as a labelled proxy — ranked by confidence.</li>
-      <li><strong>Map</strong> every commit to the first deployment that shipped it, using the compare API between consecutive deployment SHAs.</li>
-      <li><strong>Flag failures</strong> from five signals: failed statuses, reverts, rollbacks, hotfix releases, incident issues — split into definite vs likely.</li>
-      <li><strong>Show the work</strong>: every metric carries its sample size, a confidence badge, and the exact events behind it.</li>
+  <section id="empty-state" class="card glass empty">
+    <div class="hero">
+      <p class="eyebrow">▸ Pre-flight</p>
+      <h2>Ready for <span class="grad">takeoff</span></h2>
+      <p class="hero-copy">Enter any public GitHub repository above and hit <strong>Analyse</strong> — DORA Lens reconstructs its delivery pipeline from real GitHub API data: how often it ships, how fast changes reach production, how often they fail, and how quickly it recovers. Nothing runs until you say go, so your API quota stays yours.</p>
+    </div>
+    <ol class="steps">
+      <li><span class="step-num">01</span><div><strong>Detect</strong> how the repo deploys — Deployments API, workflow runs, releases, tags, or merges as a labelled proxy — ranked by confidence.</div></li>
+      <li><span class="step-num">02</span><div><strong>Map</strong> every commit to the first deployment that shipped it, using the compare API between consecutive deployment SHAs.</div></li>
+      <li><span class="step-num">03</span><div><strong>Flag failures</strong> from five signals: failed statuses, reverts, rollbacks, hotfix releases, incident issues — split into definite vs likely.</div></li>
+      <li><span class="step-num">04</span><div><strong>Show the work</strong>: every metric carries its sample size, a confidence badge, and the exact events behind it.</div></li>
     </ol>
     <p class="muted">Medians and percentiles only, never means. Fewer than 5 samples is reported as “insufficient data”, not dressed up as a precise number.</p>
   </section>
