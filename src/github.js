@@ -118,6 +118,10 @@ export class GitHubClient {
         time: Date.parse(r.published_at), label: r.tag_name, url: r.html_url,
       }));
     // Release SHAs usually hide behind the tag; resolve via the tags list.
+    // That list is one page (100 tags), so repos with long tag histories
+    // (e.g. facebook/react) miss their recent release tags entirely and
+    // lead time gets no commit pairs. The rest are resolved lazily by
+    // resolveReleaseShas() when the release source is actually chosen.
     const shaByTag = new Map(tagsRaw.map((t) => [t.name, t.commit?.sha]));
     for (const e of releaseEvents) if (!e.sha) e.sha = shaByTag.get(e.label) || null;
     for (const r of releasesAll) r.sha = shaByTag.get(r.tag) || null;
@@ -256,6 +260,87 @@ export class GitHubClient {
     return tagSource;
   }
 
+  // Release events whose tag fell outside the fetched tags page have no
+  // SHA, which silently zeroes lead time (compare needs SHAs). Resolve
+  // those tags directly via the git ref API — one call per tag, plus one
+  // more to peel an annotated tag object to its commit. Like tag dates,
+  // this runs only when the release source is chosen, newest first, under
+  // a hard call budget; anything left unresolved is counted and reported
+  // in data quality instead of being hidden. Attempted tags are marked
+  // so recalculations never re-spend calls on a missing tag, while tags
+  // skipped by the budget stay eligible if the window later grows.
+  async resolveReleaseShas(owner, repo, bundle, { horizon = 0 } = {}) {
+    const events = bundle.sources?.release?.events || [];
+    const all = bundle.releasesAll || [];
+    const wanted = new Map(); // tag -> newest event time (priority)
+    const consider = (tag, time, sha, attempted) => {
+      if (!tag || sha || attempted || time < horizon) return;
+      wanted.set(tag, Math.max(wanted.get(tag) ?? 0, time));
+    };
+    for (const e of events) consider(e.label, e.time, e.sha, e.shaAttempted);
+    for (const r of all) consider(r.tag, r.time, r.sha, r.shaAttempted);
+    const tags = [...wanted.entries()].sort((a, b) => b[1] - a[1]).map(([tag]) => tag);
+    const stats = { resolvedTags: 0, unresolvedTags: 0, cappedTags: 0, calls: 0 };
+    if (!tags.length) { bundle.releaseShaStats = stats; return stats; }
+
+    let budget = this.token ? 40 : 15;
+    if (!this.token && this.rateLimit.remaining != null) {
+      // Keep a reserve for the compare calls that follow resolution.
+      budget = Math.min(budget, Math.max(0, this.rateLimit.remaining - 8));
+    }
+    const callsBefore = this.calls;
+    const attempted = tags.slice(0, budget);
+    stats.cappedTags = tags.length - attempted.length;
+
+    // Pass 1: tag ref -> object (commit for lightweight tags, tag object
+    // for annotated tags). A missing/deleted tag 404s and stays null.
+    const refs = await mapLimit(attempted, 6, async (tag) => {
+      try {
+        const ref = await this.get(`/repos/${owner}/${repo}/git/ref/tags/${encodeURIComponent(tag)}`);
+        return { tag, sha: ref.object?.sha || null, type: ref.object?.type || null };
+      } catch {
+        return { tag, sha: null, type: null };
+      }
+    });
+    // Pass 2: peel annotated tag objects to commits within the remaining
+    // budget (nested tag objects are rare; cap the depth at 3).
+    let pending = refs.filter((r) => r.sha && r.type === 'tag');
+    for (let depth = 0; depth < 3 && pending.length; depth++) {
+      const room = budget - (this.calls - callsBefore);
+      if (room <= 0) break;
+      const batch = pending.slice(0, room);
+      const peeled = await mapLimit(batch, 6, async (r) => {
+        try {
+          const obj = await this.get(`/repos/${owner}/${repo}/git/tags/${r.sha}`);
+          return { tag: r.tag, sha: obj.object?.sha || null, type: obj.object?.type || null };
+        } catch {
+          return { tag: r.tag, sha: null, type: null };
+        }
+      });
+      const byTag = new Map(peeled.map((p) => [p.tag, p]));
+      for (const r of refs) if (byTag.has(r.tag)) Object.assign(r, byTag.get(r.tag));
+      pending = peeled.filter((p) => p.sha && p.type === 'tag');
+    }
+
+    const shaByTag = new Map();
+    for (const r of refs) {
+      if (r.sha && r.type === 'commit') { shaByTag.set(r.tag, r.sha); stats.resolvedTags += 1; }
+      else stats.unresolvedTags += 1;
+    }
+    const attemptedSet = new Set(attempted);
+    for (const e of events) {
+      if (!e.sha && shaByTag.has(e.label)) e.sha = shaByTag.get(e.label);
+      if (attemptedSet.has(e.label)) e.shaAttempted = true;
+    }
+    for (const r of all) {
+      if (!r.sha && shaByTag.has(r.tag)) r.sha = shaByTag.get(r.tag);
+      if (attemptedSet.has(r.tag)) r.shaAttempted = true;
+    }
+    stats.calls = this.calls - callsBefore;
+    bundle.releaseShaStats = stats;
+    return stats;
+  }
+
   // Commit-to-deployment mapping via the compare API between consecutive
   // deployment SHAs. Pairs are capped (most recent first) to respect the
   // unauthenticated rate limit; truncation is reported, never hidden.
@@ -318,6 +403,7 @@ export async function analyseRepo(client, owner, repo, { windowDays = 90, source
   const ranked = detectSources(bundle.sources, now - windowDays * D, now);
   let chosen = sourceKey || ranked[0]?.key || 'merge';
   if (chosen === 'tag') await client.fetchTagDates(owner, repo, bundle.sources.tag);
+  if (chosen === 'release') await client.resolveReleaseShas(owner, repo, bundle, { horizon: now - 2 * windowDays * D });
   let lead = null;
   if (chosen !== 'merge') {
     lead = await client.fetchLeadData(owner, repo, bundle.sources[chosen].events, { horizon: now - 2 * windowDays * D });

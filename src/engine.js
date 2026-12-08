@@ -432,6 +432,11 @@ export function computeMetrics(bundle, lead, options = {}) {
       cappedCommits: lead?.cappedCommits || 0,
       truncatedPairs: lead?.truncatedPairs || 0,
       pairsUsed: lead?.pairsUsed || 0,
+      // Release deployments whose tag could not be resolved to a commit
+      // (missing tag or resolution budget) — excluded from lead pairs.
+      unresolvedReleaseShas: sourceKey === 'release'
+        ? allDeployments.filter((d) => d.time >= prevStart && d.time <= now && !d.sha).length
+        : 0,
     },
   };
 }

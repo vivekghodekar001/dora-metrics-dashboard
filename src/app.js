@@ -43,6 +43,9 @@ async function analyse(input, { compare = false } = {}) {
     let chosen = ranked[0]?.key || 'merge';
     // Tag dates are fetched only if tags actually win detection.
     if (chosen === 'tag') { setStatus('Tags look like the deployment signal — fetching tag dates…'); await client.fetchTagDates(parsed.owner, parsed.repo, bundle.sources.tag); }
+    // Release SHAs missing from the tags page are resolved only if
+    // releases win detection (one call per tag, budgeted).
+    if (chosen === 'release') { setStatus('Releases look like the deployment signal — resolving release tags to commits…'); await client.resolveReleaseShas(parsed.owner, parsed.repo, bundle, { horizon: Date.now() - 2 * windowDays * DAY }); }
     const leadBySource = {};
     if (chosen !== 'merge') {
       setStatus(`Detected source: ${ranked[0].short}. Mapping commits to deployments via the compare API…`);
@@ -81,6 +84,10 @@ async function recalculate() {
     }
     const neededHorizon = Date.now() - 2 * windowDays * DAY;
     if (sourceKey !== 'merge' && (!state.leadBySource[sourceKey] || (state.leadHorizonBySource[sourceKey] ?? Infinity) > neededHorizon)) {
+      if (sourceKey === 'release') {
+        setStatus('Resolving release tags to commits…');
+        await state.client.resolveReleaseShas(state.owner, state.repo, state.bundle, { horizon: neededHorizon });
+      }
       setStatus(`Mapping commits for the ${SOURCE_DEFS[sourceKey].short} source via the compare API…`);
       state.leadBySource[sourceKey] = await state.client.fetchLeadData(
         state.owner, state.repo, state.bundle.sources[sourceKey].events,
@@ -269,7 +276,7 @@ function showDrilldown(key) {
       <div class="scroll-x"><table><tr><th>Lead time</th><th>Commit</th><th>Author</th><th>Authored</th><th>Deployed</th></tr>
       ${rows.map((s) => `<tr><td>${fmtHours(s.hours)}</td><td><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.message.slice(0, 70))}</a></td><td>${esc(s.login || '—')}${s.isBot ? ' (bot)' : ''}</td><td>${fmtDate(s.authoredAt)}</td><td>${fmtDate(s.deployedAt)}</td></tr>`).join('')}
       </table></div>
-      <p class="muted small">Data quality: ${r.dataQuality.pairsUsed} compare pairs used, ${r.dataQuality.skippedPairs} skipped (missing/force-pushed SHAs), ${r.dataQuality.cappedCommits} commits beyond the compare cap, ${r.dataQuality.truncatedPairs} older pairs beyond the API budget cap.</p>`;
+      <p class="muted small">Data quality: ${r.dataQuality.pairsUsed} compare pairs used, ${r.dataQuality.skippedPairs} skipped (missing/force-pushed SHAs), ${r.dataQuality.cappedCommits} commits beyond the compare cap, ${r.dataQuality.truncatedPairs} older pairs beyond the API budget cap${r.dataQuality.unresolvedReleaseShas ? `, ${r.dataQuality.unresolvedReleaseShas} release tag(s) could not be resolved to a commit and were excluded from lead pairs` : ''}.</p>`;
   } else if (key === 'cfr' || key === 'recovery') {
     html = `<h3>Show your work — failed deployments (${r.allFailuresInWindow.length})</h3>
       ${r.allFailuresInWindow.length ? `<div class="scroll-x"><table><tr><th>Deployment</th><th>Certainty</th><th>Signals (evidence)</th><th>Detected</th><th>Recovery</th></tr>
