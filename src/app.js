@@ -245,10 +245,18 @@ function render() {
   const st = result.stages;
   if (st.prOpenToMergeP50 != null || st.mergeToDeployP50 != null) {
     const pr = st.prOpenToMergeP50 ?? 0, dep = st.mergeToDeployP50 ?? 0, total = pr + dep || 1;
+    const prPct = (pr / total) * 100, depPct = (dep / total) * 100;
+    // In-bar labels need ~30% of the bar to fit; narrower segments rely on the legend.
+    const prLabel = prPct >= 30 ? `PR open → merged ${fmtHours(pr)}` : '';
+    const depLabel = depPct >= 30 ? `Merge → deploy ${fmtHours(dep)}` : '';
     $('stages').innerHTML = `
       <div class="stage-bar">
-        <div class="stage-pr" style="width:${(pr / total) * 100}%">PR open → merged ${fmtHours(pr)}</div>
-        <div class="stage-deploy" style="width:${(dep / total) * 100}%">Merge → deploy ${fmtHours(dep)}</div>
+        <div class="stage-pr" style="width:${prPct}%" title="PR open → merged ${fmtHours(pr)}">${prLabel}</div>
+        <div class="stage-deploy" style="width:${depPct}%" title="Merge → deploy ${fmtHours(dep)}">${depLabel}</div>
+      </div>
+      <div class="stage-legend">
+        <span><span class="stage-dot pr"></span>PR open → merged <b>${fmtHours(pr)}</b> (${prPct.toFixed(0)}%)</span>
+        <span><span class="stage-dot deploy"></span>Merge → deploy <b>${fmtHours(dep)}</b> (${depPct.toFixed(0)}%)</span>
       </div>
       <p class="muted small">Median stages across ${st.n} merged PRs. ${esc(st.note)}</p>`;
   } else {

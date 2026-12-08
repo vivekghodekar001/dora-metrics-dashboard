@@ -160,9 +160,9 @@ button:disabled{opacity:.55;cursor:wait;transform:none}
 .repo-head h2 a:hover{color:var(--cyan)}
 .repo-head p{margin:5px 0 0}
 #repo-meta{font-family:var(--mono);font-size:.83rem}
-.source-box{min-width:300px;flex:0 1 380px}
+.source-box{min-width:340px;flex:1 1 460px;max-width:580px;margin-left:auto}
 .source-box label{font-family:var(--mono);font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.16em;display:block;margin-bottom:6px}
-.source-box select{width:100%}
+.source-box select{width:100%;text-overflow:ellipsis}
 
 /* KPI instrument cards */
 .kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:16px 0}
@@ -211,6 +211,11 @@ svg.chart text{font-family:var(--mono)}
 .stage-bar div{display:flex;align-items:center;justify-content:center;font-size:.8rem;font-weight:700;color:#04121f;min-width:0;white-space:nowrap;overflow:hidden;padding:0 6px}
 .stage-pr{background:linear-gradient(90deg,#22d3ee,#38bdf8)}
 .stage-deploy{background:linear-gradient(90deg,#f59e0b,#fbbf24)}
+.stage-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:2px 0 8px;font-size:.85rem;color:var(--muted)}
+.stage-legend b{color:var(--text)}
+.stage-dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.stage-dot.pr{background:linear-gradient(90deg,#22d3ee,#38bdf8)}
+.stage-dot.deploy{background:linear-gradient(90deg,#f59e0b,#fbbf24)}
 table{width:100%;border-collapse:collapse;font-size:.92rem}
 th,td{text-align:left;padding:8px 9px;border-bottom:1px solid rgba(148,184,255,.1);vertical-align:top}
 th{font-family:var(--mono);color:var(--muted);font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.12em}
@@ -272,7 +277,7 @@ footer{max-width:1180px;margin:0 auto;padding:12px 18px 38px;color:var(--faint);
   .hero h2{font-size:1.8rem}
   .pipe-node span{font-size:.58rem;letter-spacing:.08em}
   .pipe-node{min-width:40px}
-  .source-box{min-width:0;width:100%}
+  .source-box{min-width:0;width:100%;max-width:none;margin-left:0}
   #analyse-btn{width:100%}
 }
 @media(prefers-reduced-motion:reduce){
