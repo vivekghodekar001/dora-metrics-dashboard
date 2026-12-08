@@ -128,39 +128,73 @@ function kpiCard(key, title, valueHtml, subHtml, metric, deltaHtmlStr) {
   const band = metric.insufficient
     ? '<span class="pill">Insufficient data (n&lt;5)</span>'
     : `<span class="pill band-${metric.band}">${metric.band}</span>`;
-  return `<button class="kpi" data-drill="${key}" title="Show your work">
+  const confPct = Math.round(metric.confidence * 100);
+  return `<button class="kpi band-${metric.insufficient ? 'none' : metric.band}" data-drill="${key}" title="Show your work">
     <h3>${title}</h3>
     <div class="value">${metric.insufficient ? '—' : valueHtml}</div>
     <div class="sub">${subHtml}${deltaHtmlStr ? `<br>${deltaHtmlStr}` : ''}</div>
     <div class="meta">${band}<span class="pill">n=${metric.n}</span>
-    <span class="pill conf-${metric.badge}" title="Confidence = source confidence × coverage × min(1, n/20)">${metric.badge} confidence ${Math.round(metric.confidence * 100)}%</span></div>
+    <span class="pill conf-${metric.badge}" title="Confidence = source confidence × coverage × min(1, n/20)"><i class="conf-ring" style="--p:${confPct}" aria-hidden="true"></i>${metric.badge} confidence ${confPct}%</span></div>
   </button>`;
 }
 
-function barChart(data, { color = '#22d3ee', fmt = (v) => v } = {}) {
-  const max = Math.max(1, ...data.map((d) => d.value ?? 0));
-  const w = 340, h = 130, pad = 22, bw = (w - pad) / data.length;
-  const bars = data.map((d, i) => {
-    const bh = d.value == null ? 0 : Math.max(2, (d.value / max) * (h - 40));
-    return `<rect x="${pad + i * bw + 2}" y="${h - 22 - bh}" width="${Math.max(3, bw - 4)}" height="${bh}" rx="3" fill="${d.failed ? '#f87171' : color}"><title>${esc(d.label)}: ${esc(fmt(d.value))}</title></rect>`;
-  }).join('');
-  const labels = data.filter((_, i) => i % Math.ceil(data.length / 6) === 0)
-    .map((d) => `<text x="${pad + data.indexOf(d) * bw}" y="${h - 6}" fill="#93a4c0" font-size="9">${esc(d.label)}</text>`).join('');
-  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img">${bars}${labels}</svg>`;
+// Count-up the numeric part of each KPI value (e.g. "47h", "0.8/wk", "12.5%").
+// Skipped entirely when the visitor prefers reduced motion.
+function animateValues() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('#kpis .value').forEach((el) => {
+    const match = el.textContent.trim().match(/^([\d,]+(?:\.\d+)?)(.*)$/);
+    if (!match) return;
+    const target = Number(match[1].replace(/,/g, ''));
+    const suffix = match[2];
+    const decimals = (match[1].split('.')[1] || '').length;
+    const start = performance.now();
+    const duration = 750;
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - (1 - t) ** 3;
+      el.textContent = (target * eased).toFixed(decimals) + suffix;
+      if (t < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
 }
 
-function lineChart(data, { color = '#a3e635', fmt = (v) => v } = {}) {
+let chartSeq = 0;
+function chartGrid(w, h, pad) {
+  return [0.25, 0.5, 0.75].map((f) => {
+    const y = 14 + f * (h - 38);
+    return `<line x1="${pad}" x2="${w - 6}" y1="${y}" y2="${y}" stroke="rgba(148,184,255,.12)" stroke-dasharray="3 5"/>`;
+  }).join('') + `<line x1="${pad}" x2="${w - 6}" y1="${h - 22}" y2="${h - 22}" stroke="rgba(148,184,255,.3)"/>`;
+}
+
+function barChart(data, { color = '#22d3ee', color2 = '#818cf8', fmt = (v) => v } = {}) {
+  const max = Math.max(1, ...data.map((d) => d.value ?? 0));
+  const w = 340, h = 130, pad = 22, bw = (w - pad) / data.length;
+  const gid = `bar-grad-${++chartSeq}`;
+  const bars = data.map((d, i) => {
+    const bh = d.value == null ? 0 : Math.max(2, (d.value / max) * (h - 40));
+    return `<rect x="${pad + i * bw + 2}" y="${h - 22 - bh}" width="${Math.max(3, bw - 4)}" height="${bh}" rx="3.5" fill="${d.failed ? '#fb7185' : `url(#${gid})`}"><title>${esc(d.label)}: ${esc(fmt(d.value))}</title></rect>`;
+  }).join('');
+  const labels = data.filter((_, i) => i % Math.ceil(data.length / 6) === 0)
+    .map((d) => `<text x="${pad + data.indexOf(d) * bw}" y="${h - 6}" fill="#6d81a8" font-size="9">${esc(d.label)}</text>`).join('');
+  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img"><defs><linearGradient id="${gid}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${color2}" stop-opacity=".55"/><stop offset="1" stop-color="${color}"/></linearGradient></defs>${chartGrid(w, h, pad)}${bars}${labels}</svg>`;
+}
+
+function lineChart(data, { color = '#34d399', fmt = (v) => v } = {}) {
   const pts = data.map((d, i) => ({ ...d, i })).filter((d) => d.value != null);
   if (pts.length < 2) return '<p class="muted small">Not enough weekly samples yet (needs ≥3 commits or ≥1 deployment per week).</p>';
   const max = Math.max(...pts.map((d) => d.value)) * 1.15 || 1;
   const w = 340, h = 130, pad = 26;
+  const gid = `line-grad-${++chartSeq}`;
   const x = (i) => pad + (i / Math.max(1, data.length - 1)) * (w - pad - 8);
   const y = (v) => h - 24 - (v / max) * (h - 44);
   const path = pts.map((d, i) => `${i ? 'L' : 'M'}${x(d.i).toFixed(1)},${y(d.value).toFixed(1)}`).join(' ');
-  const dots = pts.map((d) => `<circle cx="${x(d.i)}" cy="${y(d.value)}" r="3.5" fill="${d.failed ? '#f87171' : color}"><title>${esc(d.label)}: ${esc(fmt(d.value))}</title></circle>`).join('');
-  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img"><path d="${path}" fill="none" stroke="${color}" stroke-width="2.5"/>${dots}
-    <text x="${pad}" y="${h - 6}" fill="#93a4c0" font-size="9">${esc(data[0].label)}</text>
-    <text x="${w - 44}" y="${h - 6}" fill="#93a4c0" font-size="9">${esc(data[data.length - 1].label)}</text></svg>`;
+  const area = `${path} L${x(pts[pts.length - 1].i).toFixed(1)},${h - 22} L${x(pts[0].i).toFixed(1)},${h - 22} Z`;
+  const dots = pts.map((d) => `<circle cx="${x(d.i)}" cy="${y(d.value)}" r="3.5" fill="${d.failed ? '#fb7185' : color}" stroke="#050914" stroke-width="1.4"><title>${esc(d.label)}: ${esc(fmt(d.value))}</title></circle>`).join('');
+  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".34"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>${chartGrid(w, h, pad)}<path d="${area}" fill="url(#${gid})"/><path d="${path}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${dots}
+    <text x="${pad}" y="${h - 6}" fill="#6d81a8" font-size="9">${esc(data[0].label)}</text>
+    <text x="${w - 44}" y="${h - 6}" fill="#6d81a8" font-size="9">${esc(data[data.length - 1].label)}</text></svg>`;
 }
 
 function render() {
@@ -202,6 +236,7 @@ function render() {
       m.recovery, ''),
   ].join('');
   document.querySelectorAll('[data-drill]').forEach((el) => el.addEventListener('click', () => showDrilldown(el.dataset.drill)));
+  animateValues();
 
   $('chart-freq').innerHTML = barChart(result.weekly.map((w) => ({ label: w.label, value: w.deployments, failed: w.failed > 0 })), { fmt: (v) => `${v} deployments` });
   $('chart-lead').innerHTML = lineChart(result.weekly.map((w) => ({ label: w.label, value: w.leadP50 })), { fmt: (v) => fmtHours(v) });
@@ -240,7 +275,7 @@ function renderTimeline(result) {
   const start = result.windowStart, end = Date.now();
   el.innerHTML = deps.map((d, i) => {
     const left = ((d.time - start) / (end - start)) * 100;
-    const top = 8 + (i % 3) * 18;
+    const top = 12 + (i % 3) * 24;
     const f = failedById.get(d.id);
     const cls = f ? (f.certainty === 'definite' ? 'failed' : 'likely') : '';
     return `<button class="tl-dot ${cls}" style="left:${left}%;top:${top}px" data-dep="${esc(d.id)}" title="${esc(d.label)} · ${fmtDate(d.time)}${f ? ` · FAILED (${f.certainty})` : ''}"></button>`;
@@ -289,7 +324,7 @@ function showDrilldown(key) {
   }
   el.innerHTML = html;
   el.classList.remove('hidden');
-  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
 }
 
 function renderMethodology(result) {
@@ -339,9 +374,9 @@ $('token-save').addEventListener('click', () => {
 });
 $('token-clear').addEventListener('click', () => { localStorage.removeItem('dora-lens-token'); setStatus('Token cleared.'); });
 
-// Deep link: ?repo=owner/repo&window=90
+// Deep link: ?repo=owner/repo&window=90 — prefill only. Analysis runs solely
+// on submit / chip click, so opening the page never burns the visitor's
+// unauthenticated GitHub API quota (~37 of 60 calls for a typical repo).
 const params = new URLSearchParams(location.search);
 if (params.get('window')) $('window-select').value = params.get('window');
-const initial = params.get('repo') || 'cli/cli';
-$('repo-input').value = initial;
-analyse(initial);
+$('repo-input').value = params.get('repo') || 'cli/cli';
