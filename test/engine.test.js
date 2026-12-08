@@ -5,6 +5,7 @@ import {
   regularity, scoreSource, detectSources, isRevertMessage, isPatchBump, detectFailures,
   computeMetrics, DAY, HOUR,
 } from '../src/engine.js';
+import { GitHubClient } from '../src/github.js';
 
 const NOW = Date.parse('2026-12-08T00:00:00Z');
 const dep = (id, daysAgo, sha = `sha${id}`) => ({
@@ -293,4 +294,106 @@ test('computeMetrics: recovery median and open failures', () => {
   assert.equal(r.metrics.recovery.open, 1);
   assert.equal(r.metrics.recovery.recovered, 1);
   assert.ok(r.metrics.recovery.medianHours > 0);
+});
+
+// --- Release tag -> SHA resolution (github.js) ---------------------------
+// Regression: repos with >100 tags (facebook/react) had release events
+// with sha=null because the tags list is a single page, so lead time
+// silently showed 0 commits. Resolution must peel annotated tags, skip
+// missing tags, respect its call budget, and never re-spend calls.
+function fakeFetch(routes) {
+  const seen = [];
+  const impl = async (url) => {
+    seen.push(url);
+    const hit = Object.entries(routes).find(([frag]) => url.includes(frag));
+    const { status = 200, body = {} } = hit ? hit[1] : { status: 404, body: {} };
+    return {
+      status, ok: status >= 200 && status < 300,
+      headers: { get: () => null },
+      json: async () => body,
+    };
+  };
+  impl.seen = seen;
+  return impl;
+}
+const relEvent = (tag, daysAgo) => ({
+  id: `release-${tag}`, source: 'release', sha: null,
+  time: NOW - daysAgo * DAY, label: tag, url: `https://example.com/${tag}`,
+});
+const relBundle = (events, all = []) => ({
+  sources: { release: { events, failedEvents: [] } },
+  releasesAll: all,
+});
+
+test('resolveReleaseShas: lightweight, annotated and missing tags', async () => {
+  const fetchImpl = fakeFetch({
+    '/git/ref/tags/v2.0.0': { body: { object: { sha: 'tagobj2', type: 'tag' } } },
+    '/git/tags/tagobj2': { body: { object: { sha: 'commit2', type: 'commit' } } },
+    '/git/ref/tags/v1.0.0': { body: { object: { sha: 'commit1', type: 'commit' } } },
+    // v0.9.0 has no route -> 404, stays unresolved
+    '/compare/commit1...commit2': {
+      body: {
+        total_commits: 1,
+        commits: [{
+          sha: 'c1', author: { login: 'octocat' }, html_url: 'https://example.com/c1',
+          commit: { message: 'feat: x', author: { date: '2026-12-01T00:00:00Z' }, committer: { date: '2026-12-01T00:00:00Z' } },
+        }],
+      },
+    },
+  });
+  const client = new GitHubClient({ fetchImpl });
+  const events = [relEvent('v2.0.0', 2), relEvent('v1.0.0', 9), relEvent('v0.9.0', 16)];
+  const all = events.map((e) => ({ tag: e.label, time: e.time, sha: null }));
+  const bundle = relBundle(events, all);
+  const stats = await client.resolveReleaseShas('o', 'r', bundle, { horizon: NOW - 90 * DAY });
+  assert.equal(events[0].sha, 'commit2'); // annotated tag peeled to commit
+  assert.equal(events[1].sha, 'commit1'); // lightweight tag
+  assert.equal(events[2].sha, null);      // missing tag, reported not hidden
+  assert.equal(all[0].sha, 'commit2');    // releasesAll kept in sync
+  assert.deepEqual(
+    { r: stats.resolvedTags, u: stats.unresolvedTags, c: stats.cappedTags, calls: stats.calls },
+    { r: 2, u: 1, c: 0, calls: 4 },
+  );
+  // Lead mapping now has a real pair instead of 0 commits.
+  const lead = await client.fetchLeadData('o', 'r', events, { horizon: NOW - 90 * DAY });
+  assert.equal(lead.samples.length, 1);
+  // Recalculation must not re-spend calls on attempted tags.
+  const before = client.calls;
+  await client.resolveReleaseShas('o', 'r', bundle, { horizon: NOW - 90 * DAY });
+  assert.equal(client.calls, before);
+});
+
+test('resolveReleaseShas: budget caps at 15 calls, newest first', async () => {
+  const routes = {};
+  for (let i = 0; i < 20; i++) {
+    routes[`/git/ref/tags/v${i}.0.0`] = { body: { object: { sha: `commit${i}`, type: 'commit' } } };
+  }
+  const client = new GitHubClient({ fetchImpl: fakeFetch(routes) });
+  const events = Array.from({ length: 20 }, (_, i) => relEvent(`v${i}.0.0`, 20 - i)); // v19 newest
+  const bundle = relBundle(events);
+  const stats = await client.resolveReleaseShas('o', 'r', bundle, { horizon: NOW - 90 * DAY });
+  assert.equal(stats.calls, 15);
+  assert.equal(stats.cappedTags, 5);
+  assert.equal(events[19].sha, 'commit19');
+  assert.equal(events[0].sha, null); // oldest beyond budget, still eligible later
+  const stats2 = await client.resolveReleaseShas('o', 'r', bundle, { horizon: NOW - 90 * DAY });
+  assert.equal(stats2.resolvedTags, 5);
+  assert.equal(events[0].sha, 'commit0');
+});
+
+test('resolveReleaseShas: horizon filter and rate-limit reserve', async () => {
+  const fetchImpl = fakeFetch({
+    '/git/ref/tags/v3.0.0': { body: { object: { sha: 'commit3', type: 'commit' } } },
+    '/git/ref/tags/v2.0.0': { body: { object: { sha: 'commit2', type: 'commit' } } },
+    '/git/ref/tags/v1.0.0': { body: { object: { sha: 'commit1', type: 'commit' } } },
+  });
+  const client = new GitHubClient({ fetchImpl });
+  client.rateLimit = { limit: 60, remaining: 10, resetAt: null }; // reserve 8 -> budget 2
+  const events = [relEvent('v3.0.0', 1), relEvent('v2.0.0', 5), relEvent('v1.0.0', 200)];
+  const bundle = relBundle(events);
+  const stats = await client.resolveReleaseShas('o', 'r', bundle, { horizon: NOW - 90 * DAY });
+  assert.equal(stats.calls, 2);
+  assert.equal(events[0].sha, 'commit3');
+  assert.equal(events[2].sha, null);
+  assert.ok(!fetchImpl.seen.some((u) => u.includes('v1.0.0'))); // outside horizon, never fetched
 });
